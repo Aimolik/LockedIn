@@ -1,4 +1,4 @@
-** Author's Note:** I made this to help me find the best jobs based on the ton of resumes I create and rewrite for job postings. It would take me an hour to submit a single app. With this, I can knock out the ones where my resumes already fit pretty well.
+**Author's Note:** I made this to help me find the best jobs based on the ton of resumes I create and rewrite for job postings. It would take me an hour to submit a single app. With this, I can knock out the ones where my resumes already fit pretty well.
 
 # LockedIn
 
