@@ -2,7 +2,9 @@
 
 # LockedIn
 
-Upload a few versions of your resume. LockedIn pulls fresh job postings, scores each against every resume, and gives you the best matches, grouped by which resume to send.
+Your daily batch of the best-matching, most recent job postings, grouped by which version of your resume to send.
+
+Upload several versions of your resume and set a batch size. Every morning LockedIn fetches fresh postings, scores each one against every resume, and gives you the top N. Press **Find jobs now** to pull another batch whenever you like. Each posting shows a percent match score, a short explanation of the score, the skills you match and the ones you're missing, and an **Apply** link. Postings are grouped by resume, so applying means: click Apply, upload that group's resume, submit.
 
 ## Run it
 
