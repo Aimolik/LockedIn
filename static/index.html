@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#000000">
+  <title>LockedIn</title>
+  <style>html { background: #0f1115; color-scheme: dark; }</style>
+  <link rel="stylesheet" href="/styles.css?v=src2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Locked<span>In</span></div>
+    <nav>
+      <button data-view="today" class="tab active">Today</button>
+      <button data-view="history" class="tab">History</button>
+      <button data-view="resumes" class="tab">Resumes</button>
+      <button data-view="settings" class="tab">Settings</button>
+    </nav>
+    <div id="ai-pill" class="pill" title=""></div>
+  </header>
+
+  <main>
+    <!-- TODAY / a past day -->
+    <section id="view-today" class="view">
+      <div class="summary card">
+        <div>
+          <h1 id="day-title">Today</h1>
+          <div class="progress"><div id="progress-bar"></div></div>
+          <p id="progress-text" class="muted"></p>
+        </div>
+        <div class="summary-actions">
+          <button id="run-btn" class="primary">Find jobs now</button>
+          <label class="check"><input type="checkbox" id="hide-done" checked> Hide applied &amp; skipped</label>
+        </div>
+      </div>
+      <div id="run-status" class="run-status hidden"></div>
+      <p class="hint muted">Keys: <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>a</kbd> open the application (copies the resume's file path) · <kbd>d</kbd> mark applied · <kbd>s</kbd> skip · <kbd>u</kbd> undo · <kbd>o</kbd> details · <kbd>1</kbd>–<kbd>9</kbd> switch resume.
+        In the browser's upload dialog on a Mac, press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>G</kbd>, paste, then <kbd>Return</kbd>.</p>
+      <div id="groups"></div>
+    </section>
+
+    <!-- HISTORY -->
+    <section id="view-history" class="view hidden">
+      <h1>History</h1>
+      <div id="history-list" class="history"></div>
+    </section>
+
+    <!-- RESUMES -->
+    <section id="view-resumes" class="view hidden">
+      <h1>Resumes</h1>
+      <form id="upload-form" class="card upload">
+        <label class="drop" id="drop">
+          <input type="file" id="file-input" accept=".pdf,.docx,.txt,.md" hidden>
+          <strong>Drop a resume here</strong> or click to choose (PDF, DOCX or TXT)
+          <span id="file-name" class="muted"></span>
+        </label>
+        <input type="text" id="label-input" placeholder="Name this version, e.g. Data Analyst">
+        <button class="primary" type="submit" id="upload-btn">Upload</button>
+      </form>
+      <p class="muted small">Each version gets its own keywords and target job titles. Titles are used as job-board searches; keywords drive the match score. Edit either freely.</p>
+      <div id="resume-list"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view hidden">
+      <h1>Settings</h1>
+      <section class="card settings keys hidden" id="keys-card">
+        <h2>Your AI key</h2>
+        <p class="muted small">Add your own API key so Claude scores your matches and explains each score.</p>
+        <p id="key-locked" class="key-locked hidden">Using your own API key is part of the paid plan.</p>
+        <div id="key-status"></div>
+        <form id="key-form" autocomplete="off">
+          <label>Provider <select name="provider"></select></label>
+          <label class="key-input">API key
+            <input type="password" name="key" autocomplete="off" spellcheck="false" autocapitalize="off"
+                   data-1p-ignore data-lpignore="true" data-bwignore maxlength="400" required>
+          </label>
+          <div class="key-actions">
+            <button class="primary" name="save" type="submit">Save key</button>
+            <a id="key-get" href="#" target="_blank" rel="noopener noreferrer" class="small">Get a key ↗</a>
+          </div>
+          <p id="key-error" class="key-error" role="alert"></p>
+        </form>
+      </section>
+      <form id="settings-form" class="card settings">
+        <fieldset>
+          <legend>Batches</legend>
+          <label>Postings per batch <input type="number" name="daily_limit" min="1" max="500"></label>
+          <p class="muted small">The automatic daily run delivers one batch. <b>Find jobs now</b> adds another batch each time you press it.</p>
+          <label>Only postings from the last <input type="number" name="max_age_days" min="1" max="60"> days</label>
+          <label>Minimum match score <input type="number" name="min_score" min="0" max="100"> %</label>
+          <label class="check"><input type="checkbox" name="auto_run"> Run automatically every day at <input type="time" name="run_time"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Filters</legend>
+          <label>Locations (comma separated; blank = anywhere)
+            <input type="text" name="locations" placeholder="Remote, Atlanta, United States"></label>
+          <label class="check"><input type="checkbox" name="remote_only"> Remote only</label>
+          <label>Skip titles containing (comma separated)
+            <input type="text" name="exclude_title_words" placeholder="senior, principal, director"></label>
+        </fieldset>
+        <fieldset>
+          <legend>AI scoring</legend>
+          <label>AI that reads each posting <select name="ai_provider" id="ai-provider"></select></label>
+          <div id="ollama-box" class="ollama-box hidden">
+            <label>Model <select name="ollama_model" id="ollama-model"></select></label>
+            <button type="button" id="ollama-action" class="hidden"></button>
+            <div class="progress hidden" id="pull-progress"><div id="pull-bar"></div></div>
+            <p class="muted small" id="ollama-help"></p>
+          </div>
+          <label>The AI reads the top <input type="number" name="ai_candidates_multiplier" min="1" max="10"> × batch size postings</label>
+          <p class="muted small" id="ai-help"></p>
+        </fieldset>
+        <fieldset>
+          <legend>Requirements</legend>
+          <label>Hide postings asking for more than <input type="number" name="max_years_gap" min="0" max="30"> years beyond my experience</label>
+          <label class="check"><input type="checkbox" name="needs_sponsorship"> I need visa sponsorship (hide postings that don't sponsor)</label>
+          <label class="check"><input type="checkbox" name="has_clearance"> I have a security clearance</label>
+        </fieldset>
+        <fieldset>
+          <legend>Job sources</legend>
+          <div id="source-toggles" class="sources"></div>
+          <label>Adzuna pages per search <input type="number" name="adzuna_pages" min="1" max="5"> × 50 postings</label>
+          <label class="check"><input type="checkbox" name="company_list"> Check LockedIn's list of <span id="company-count">160+</span> companies</label>
+          <p class="muted small">Your own extra company boards, comma separated. The board name is the last part of the
+            company's job-page address: boards.greenhouse.io/<b>stripe</b>, jobs.lever.co/<b>palantir</b>, jobs.ashbyhq.com/<b>ramp</b>.</p>
+          <label>Greenhouse <input type="text" name="greenhouse_boards"></label>
+          <label>Lever <input type="text" name="lever_boards"></label>
+          <label>Ashby <input type="text" name="ashby_boards"></label>
+          <label>SmartRecruiters <input type="text" name="smartrecruiters_boards"></label>
+          <label>Workable <input type="text" name="workable_boards"></label>
+        </fieldset>
+        <div class="row"><button class="primary" type="submit">Save settings</button><span id="settings-saved" class="muted"></span></div>
+      </form>
+      <section class="card settings keys" id="adzuna-card">
+        <h2>Adzuna</h2>
+        <p class="muted small">Free keys add postings from across the web, local jobs included.</p>
+        <p id="adzuna-locked" class="key-locked hidden">Using your own API key is part of the paid plan.</p>
+        <div id="adzuna-status"></div>
+        <form id="adzuna-form" autocomplete="off">
+          <label class="key-input">App ID
+            <input type="text" name="app_id" autocomplete="off" spellcheck="false" autocapitalize="off"
+                   data-1p-ignore data-lpignore="true" data-bwignore maxlength="40" required>
+          </label>
+          <label class="key-input">App key
+            <input type="password" name="app_key" autocomplete="off" spellcheck="false" autocapitalize="off"
+                   data-1p-ignore data-lpignore="true" data-bwignore maxlength="80" required>
+          </label>
+          <div class="key-actions">
+            <button class="primary" name="save" type="submit">Save keys</button>
+            <a href="https://developer.adzuna.com/signup" target="_blank" rel="noopener noreferrer" class="small">Get free keys ↗</a>
+          </div>
+          <p id="adzuna-error" class="key-error" role="alert"></p>
+        </form>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js?v=src2"></script>
+</body>
+</html>
