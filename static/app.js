@@ -442,7 +442,7 @@ function renderAI() {
   else if (pull.active) help = `Downloading ${pull.model}: ${pull.total ? Math.round((100 * pull.completed) / pull.total) + "%" : pull.status}…`;
   else if (pull.status === "error") { help = `Download failed: ${pull.error}`; action = "pull"; }
   else if (!installed) { help = `${model} isn't downloaded yet.`; action = "pull"; }
-  else help = "Runs on this Mac: free, and your resume never leaves your computer. A batch takes about 10–30 minutes.";
+  else help = "Runs on this Mac: free, and your resume never leaves your computer.";
   $("#ollama-help").textContent = help;
   btn.classList.toggle("hidden", !action);
   btn.dataset.action = action;
@@ -616,8 +616,9 @@ function updatePreview() {
         ? `the newest <b>${fmt(p.considered)}</b> of ${fmt(p.pool)}${plus}`
         : `<b>${fmt(p.pool)}${plus}</b>`;
       let html = `Next batch goes through ${goes} postings`;
-      if (p.ai_reads) html += ` → ${esc(p.ai)} reads the top <b>${fmt(p.ai_reads)}</b> (${fmtMinutes(p.ai_minutes)})`;
-      html += ` → you get the best <b>${fmt(Math.min(p.batch, p.considered))}</b>.`;
+      if (p.ai && p.ai_reads) html += ` → ${esc(p.ai)} reads about <b>${fmt(p.ai_reads)}</b> (${fmtMinutes(p.ai_minutes)}; at most ${fmt(p.ai_cap)}, ${fmtMinutes(p.ai_cap_minutes)})`;
+      else if (p.ai) html += ` → already read by ${esc(p.ai)}, no wait`;
+      html += ` → you get <b>${fmt(Math.min(p.batch, p.considered))}</b> scoring ${p.min_score}%+.`;
       if (p.at_least) html += `<br><span class="muted">Your last fetch only looked back ${p.fetched_days} days; the next one will find more.</span>`;
       $("#batch-preview").innerHTML = html;
     } catch { $("#batch-preview").textContent = ""; }

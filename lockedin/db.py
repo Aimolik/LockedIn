@@ -15,7 +15,7 @@ DB_PATH = DATA_DIR / "lockedin.db"
 _lock = threading.Lock()
 
 DEFAULT_SETTINGS = {
-    "daily_limit": 25,             # postings per batch; the automatic daily run delivers one batch
+    "daily_limit": 10,             # postings per batch; the automatic daily run delivers one batch
     # Admin: "Find jobs now" always delivers another full batch, as often as you like.
     # Turn off to cap each day at daily_limit in total (e.g. a limit for a paid plan).
     "admin": True,
@@ -32,7 +32,7 @@ DEFAULT_SETTINGS = {
     "use_ai": True,                # legacy; ai_provider decides now
     "ai_provider": "ollama",       # "ollama" (local, free), "anthropic" (Claude, your key) or "off"
     "ollama_model": "gemma4:12b",
-    "ai_candidates_multiplier": 2, # how many of the best pre-scored postings the AI reads, x batch size
+    "ai_max_reads": 100,          # the AI reads best-first until the batch is full, at most this many new postings
     "max_years_gap": 3,            # hide postings asking for more than this many years beyond yours
     "needs_sponsorship": False,    # hide postings that say they don't sponsor visas
     "has_clearance": False,        # don't penalise postings that need a security clearance

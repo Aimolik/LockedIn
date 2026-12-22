@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -144,27 +145,20 @@ def _run(today: str, force_ai: bool | None) -> dict:
             best[job["dedupe_key"]] = cand
     ranked = sorted(best.values(), key=lambda c: (c["score"], c["job"]["posted_at"] or ""), reverse=True)
 
-    # 4. The AI reads the whole posting for the best candidates -------------------
+    # 4. The AI reads postings best-first until the batch is full ----------------
     ai_status = ai.status(settings)
-    ai_note = None
-    if force_ai is False or ai_status["provider"] == "off":
-        pass
-    elif ai_status["available"] and ranked:
-        shortlist = ranked[: remaining * max(1, int(settings["ai_candidates_multiplier"]))]
-        ai_note = _ai_rescore(shortlist, by_id, facts, settings, ai_status)
-        for c in ranked:
-            if c.get("hide"):
-                hidden[c["hide"]] += 1
-        ranked = [c for c in ranked if not c.get("hide")]
-    else:
-        ai_note = ai_status.get("reason")
-
-    # 5. Deliver the top N ---------------------------------------------------
-    # AI scores and pre-scores aren't on the same scale, so anything the AI read
-    # ranks first; pre-scored postings just fill leftover slots.
+    ai_note, ai_info = None, None
     min_score = int(settings["min_score"])
-    order = lambda c: (c["method"] in ("ai", "local"), c["score"], c["job"]["posted_at"] or "")
-    picks = sorted((c for c in ranked if c["score"] >= min_score), key=order, reverse=True)[:remaining]
+    use_ai = force_ai is not False and ai_status["provider"] != "off"
+    if use_ai and ai_status["available"] and ranked:
+        passed, ai_note, ai_info = _ai_fill(ranked, remaining, by_id, facts, settings, ai_status, hidden)
+    else:
+        if use_ai:
+            ai_note = ai_status.get("reason")
+        passed = [c for c in ranked if c["score"] >= min_score]
+
+    # 5. Deliver the best N ---------------------------------------------------
+    picks = sorted(passed, key=lambda c: (c["score"], c["job"]["posted_at"] or ""), reverse=True)[:remaining]
     with db.connect() as c:
         for p in picks:
             if p["job"]["source"] == "adzuna":  # only a short summary was available to score
@@ -181,8 +175,12 @@ def _run(today: str, force_ai: bool | None) -> dict:
         msg += f" Went through the newest {len(jobs)}."
     if hidden:
         msg += " Hidden: " + ", ".join(f"{n} {why}" for why, n in hidden.most_common()) + "."
+    if ai_info:
+        msg += f" {ai_info['name']} read {ai_info['new_reads']} new posting(s)."
     if len(picks) < remaining:
-        msg += f" Only {len(picks)} scored {min_score}% or higher; lower the minimum score or add searches/boards for more."
+        msg += f" Only {len(picks)} scored {min_score}% or higher"
+        msg += (f" before the AI reached its limit of {ai_info['cap']} reads." if ai_info and ai_info["cap_hit"]
+                else "; lower the minimum score or add searches/boards for more.")
     return {"ok": True, "added": len(picks), "fetched": fetched, "fresh": fresh,
             "sources": report, "ai": ai_note, "message": msg}
 
@@ -246,7 +244,12 @@ def _newest(jobs: list[dict], limit: int) -> list[dict]:
     return sorted(jobs, key=lambda j: j["posted_at"] or "", reverse=True)[:limit]
 
 
-DEFAULT_AI_SECONDS = {"ollama": 30.0, "anthropic": 1.5}  # per posting, until a run measures it
+DEFAULT_AI_SECONDS = {"ollama": 40.0, "anthropic": 1.5}  # per posting, until a run measures it
+DEFAULT_PASS_RATE = 0.75  # share of AI reads that reach the minimum score, until there's history
+
+
+def _model_key(ai_status: dict) -> str:
+    return f"{ai_status['provider']}:{ai_status.get('model', '')}"
 
 
 def preview(settings: dict) -> dict:
@@ -261,85 +264,115 @@ def preview(settings: dict) -> dict:
 
     last = db.get_meta("last_fetch") or {"days": int(db.get_settings()["max_age_days"]), "at": None}
     batch = int(settings["daily_limit"])
+    min_score = int(settings["min_score"])
+    cap = int(settings["ai_max_reads"])
     st = ai.status(settings)
-    reads, minutes = 0, None
-    if st["provider"] != "off" and st["available"]:
-        reads = min(considered, batch * max(1, int(settings["ai_candidates_multiplier"])))
-        key = f"{st['provider']}:{st.get('model', '')}"
-        pace = (db.get_meta("ai_pace") or {}).get(key) or DEFAULT_AI_SECONDS.get(st["provider"], 5.0)
-        minutes = max(1, round(reads * pace / 60)) if reads else 0
-    return {
-        "pool": pool, "considered": considered, "batch": batch,
+    out = {
+        "pool": pool, "considered": considered, "batch": batch, "min_score": min_score,
         "at_least": int(settings["max_age_days"]) > int(last["days"]),
-        "fetched_days": last["days"], "fetched_at": last["at"],
-        "ai": st.get("short") if reads else None, "ai_reads": reads, "ai_minutes": minutes,
+        "fetched_days": last["days"], "fetched_at": last["at"], "ai": None,
     }
+    if st["provider"] == "off" or not st["available"] or not considered:
+        return out
+
+    # How many new reads to fill the batch: postings already read and passed count for free,
+    # the rest at the pass rate this model has had at this minimum score.
+    key = _model_key(st)
+    with db.connect() as c:
+        scores = [r[0] for r in c.execute(
+            "SELECT json_extract(result, '$.score') FROM ai_scores WHERE model = ?", (key,))]
+        ids = {j["id"] for j in jobs}
+        ready = {r[0] for r in c.execute(
+            "SELECT job_id FROM ai_scores WHERE model = ? AND json_extract(result, '$.score') >= ?",
+            (key, min_score)) if r[0] in ids}
+    rate = sum(s >= min_score for s in scores) / len(scores) if len(scores) >= 20 else DEFAULT_PASS_RATE
+    need = max(0, batch - len(ready))
+    expected = min(cap, considered, math.ceil(need / max(rate, 0.02)))
+    pace = (db.get_meta("ai_pace") or {}).get(key) or DEFAULT_AI_SECONDS.get(st["provider"], 5.0)
+    minutes = lambda n: max(1, round(n * pace / 60)) if n else 0
+    return out | {"ai": st.get("short"), "ai_reads": expected, "ai_minutes": minutes(expected),
+                  "ai_cap": min(cap, considered), "ai_cap_minutes": minutes(min(cap, considered)),
+                  "pass_rate": round(rate, 2)}
 
 
-def _ai_rescore(shortlist: list[dict], resumes: dict[int, dict], facts: dict[int, dict],
-                settings: dict, ai_status: dict) -> str | None:
-    """Replace pre-scores with the AI's reading of the whole posting. If the runner-up
-    resume was close, the AI judges it too. Results are cached per posting, resume and model."""
+def _ai_fill(ranked: list[dict], want: int, resumes: dict[int, dict], facts: dict[int, dict],
+             settings: dict, ai_status: dict, hidden: Counter) -> tuple[list[dict], str | None, dict]:
+    """The AI reads postings best-first (by pre-score) and keeps those scoring at least the minimum,
+    until `want` have passed or it has read `ai_max_reads` new postings. Reads for the same resume
+    run back to back, so a local model can reuse the resume part of the prompt it already processed.
+    Results are cached per posting, resume and model, and cached reads are free."""
     local = ai_status["provider"] == "ollama"
     name = ai_status.get("short") or "AI"
-    model_key = f"{ai_status['provider']}:{ai_status.get('model', '')}"
-    done, errors, started = [0], [], time.time()
-    read_new = [0]  # postings the model actually had to read (not cached), for the speed estimate
+    model_key = _model_key(ai_status)
+    min_score = int(settings["min_score"])
+    cap = max(1, int(settings["ai_max_reads"]))
+    close = 3 if local else 8  # also judge the runner-up resume when it's this close
+    passed: list[dict] = []
+    errors: list[str] = []
+    new_reads, i, started = 0, 0, time.time()
 
-    def cached(job_id, rid):
+    def read(task):
+        cand, rid = task
         with db.connect() as c:
             row = c.execute("SELECT result FROM ai_scores WHERE job_id = ? AND resume_id = ? AND model = ?",
-                            (job_id, rid, model_key)).fetchone()
-        return ai.JobScore.model_validate_json(row["result"]) if row else None
+                            (cand["job"]["id"], rid, model_key)).fetchone()
+        if row:
+            return cand, rid, ai.JobScore.model_validate_json(row["result"]), False
+        try:
+            res = ai.score_job(resumes[rid]["text"], cand["job"], facts[rid])
+        except Exception as e:
+            errors.append(f"{type(e).__name__}: {e}")
+            return cand, rid, None, True
+        if res is not None:
+            with db.connect() as c:
+                c.execute("INSERT OR REPLACE INTO ai_scores(job_id, resume_id, model, result) VALUES (?,?,?,?)",
+                          (cand["job"]["id"], rid, model_key, res.model_dump_json()))
+        return cand, rid, res, True
 
-    def work(cand):
-        # Also judge the runner-up resume when it's close (tighter for a slow local model).
-        close = 3 if local else 8
-        ids = [cand["resume_id"]] + [rid for sc, rid in cand["alts"][:1] if cand["score"] - sc <= close]
-        results, counted = [], False
-        for rid in ids:
-            res = cached(cand["job"]["id"], rid)
-            if res is None:
-                if not counted:
-                    read_new[0] += 1
-                    counted = True
-                try:
-                    res = ai.score_job(resumes[rid]["text"], cand["job"], facts[rid])
-                except Exception as e:
-                    errors.append(f"{type(e).__name__}: {e}")
-                    res = None
-                if res is not None:
-                    with db.connect() as c:
-                        c.execute("INSERT OR REPLACE INTO ai_scores(job_id, resume_id, model, result) VALUES (?,?,?,?)",
-                                  (cand["job"]["id"], rid, model_key, res.model_dump_json()))
-            if res:
-                results.append((res, rid))
-        if results:
-            res, rid = max(results, key=lambda p: p[0].score)
-            reqs = dict(cand["reqs"])
-            # The AI read the whole posting: fill in what the pattern reader missed.
-            if reqs.get("years_min") is None and res.years_required:
-                reqs["years_min"] = float(res.years_required)
-            if not reqs.get("degree") and res.degree_required and res.degree_required != "none":
-                reqs["degree"] = res.degree_required
-            cmp = requirements.compare(reqs, facts[rid], settings)
-            cand.update(score=res.score, summary=res.summary, matched=res.matched[:8], missing=res.missing[:5],
-                        method="local" if local else "ai", resume_id=rid, flags=cmp["flags"], hide=cmp["hide"])
-        done[0] += 1
-        left = len(shortlist) - done[0]
-        eta = ""
-        if local and left:
-            per = (time.time() - started) / done[0]
-            eta = f" · about {max(1, round(per * left / 60))} min left"
-        _set("ai", f"{name} read {done[0]} of {len(shortlist)} postings{eta}")
+    def apply(cand, results):
+        res, rid = max(results, key=lambda p: p[0].score)
+        reqs = dict(cand["reqs"])
+        # The AI read the whole posting: fill in what the pattern reader missed.
+        if reqs.get("years_min") is None and res.years_required:
+            reqs["years_min"] = float(res.years_required)
+        if not reqs.get("degree") and res.degree_required and res.degree_required != "none":
+            reqs["degree"] = res.degree_required
+        cmp = requirements.compare(reqs, facts[rid], settings)
+        cand.update(score=res.score, summary=res.summary, matched=res.matched[:8], missing=res.missing[:5],
+                    method="local" if local else "ai", resume_id=rid, flags=cmp["flags"], hide=cmp["hide"])
 
-    _set("ai", f"{name} is reading {len(shortlist)} postings")
+    _set("ai", f"{name} is reading postings until {want} score {min_score}%+")
     with ThreadPoolExecutor(max_workers=1 if local else 4) as pool:  # a local model is fastest one at a time
-        list(pool.map(work, shortlist))
-    if read_new[0] >= 3 and not errors:
+        while len(passed) < want and new_reads < cap and i < len(ranked):
+            size = max(1, min(max(want - len(passed), 4), cap - new_reads))
+            chunk = ranked[i:i + size]
+            i += len(chunk)
+            tasks = [(c, rid) for c in chunk
+                     for rid in [c["resume_id"]] + [r for sc, r in c["alts"][:1] if c["score"] - sc <= close]]
+            tasks.sort(key=lambda t: t[1])  # same resume back to back
+            results: dict[int, list] = {}
+            fresh: set[int] = set()
+            for cand, rid, res, was_new in pool.map(read, tasks):
+                if res is not None:
+                    results.setdefault(id(cand), []).append((res, rid))
+                if was_new:
+                    fresh.add(id(cand))
+            new_reads += len(fresh)
+            for cand in chunk:
+                if id(cand) in results:
+                    apply(cand, results[id(cand)])
+                if cand.get("hide"):
+                    hidden[cand["hide"]] += 1
+                elif cand["score"] >= min_score:  # a failed read keeps its pre-score
+                    passed.append(cand)
+            _set("ai", f"{name}: {min(len(passed), want)} of {want} found · {new_reads} read (max {cap})")
+
+    if new_reads >= 3 and not errors:
         pace = db.get_meta("ai_pace") or {}
-        pace[model_key] = round((time.time() - started) / read_new[0], 1)
+        pace[model_key] = round((time.time() - started) / new_reads, 1)
         db.set_meta("ai_pace", pace)
+    note = None
     if errors:
-        return f"{name} couldn't score {len(errors)} posting(s); those kept their pre-scores. First error: {errors[0][:160]}"
-    return None
+        note = f"{name} couldn't score {len(errors)} posting(s); those kept their pre-scores. First error: {errors[0][:160]}"
+    info = {"name": name, "new_reads": new_reads, "cap": cap, "cap_hit": new_reads >= cap and len(passed) < want}
+    return passed, note, info

@@ -20,7 +20,7 @@ from typing import Literal
 import anthropic
 from pydantic import BaseModel, Field
 
-from . import db, keystore, ollama
+from . import db, keystore, ollama, text
 
 log = logging.getLogger("lockedin.ai")
 
@@ -209,7 +209,7 @@ Be calibrated and honest: most postings are not strong matches. Keep the summary
 
 
 def score_job(resume_text: str, job: dict, facts: dict | None = None) -> JobScore | None:
-    description = job["description"]
+    description = text.trim_boilerplate(job["description"] or "")  # perks, pay, company pitch, legal
     limit = 8000 if provider() == "ollama" else 20000  # local models are slower per character
     if len(description) > limit:
         description = description[:limit] + "\n[...]"

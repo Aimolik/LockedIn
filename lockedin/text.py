@@ -49,3 +49,53 @@ STOPWORDS = set(
     before after ii iii iv jr sr senior junior lead staff principal remote hybrid onsite contract full
     time part intern internship""".split()
 )
+
+
+# ---------------------------------------------------------------------------- boilerplate trimming
+# Sections that never change whether a resume fits: perks, pay, company pitch, legal notices.
+# Only the text sent to the AI is trimmed (less to read, faster); the stored posting is untouched.
+_SKIP_HEADING = re.compile(
+    r"^(benefits?|perks?|perks (and|&) benefits|what we offer|why join us|why work (here|with us)|"
+    r"compensation( (and|&) benefits)?|pay( range| transparency)?|salary( range)?|annual salary|"
+    r"(our )?total rewards.*|what you can expect from us|.*paid time off.*|parental leave|benefits .*|"
+    r"about us|who we are|company (description|overview)|about (?!(the|this|you|your)\b).{2,40}|"
+    r"our (commitment|mission|values|culture|story|approach).*|equal (employment )?opportunity.*|eeo.*|"
+    r"diversity.*|accommodations?.*|how .{2,30} uses ai.*|how we('re| are) different|what makes .* special.*|"
+    r"come work with us|apply today|join us|life at .*|working at .*|privacy.*|e-verify.*|"
+    r"additional information|the fine print|logistics|#?li-\w+)$", re.I)
+_LEGAL_LINE = re.compile(
+    r"(equal opportunity employer|without regard to|reasonable accommodation|e-verify|protected veteran|"
+    r"pay transparency|applicants with arrest|fair chance|#li-\w+|^li-\w+$)", re.I)
+_KEEP_LINE = re.compile(r"(sponsor|authori[sz]ed to work|clearance|citizen|itar|export control)", re.I)
+
+
+_BULLET = re.compile(r"^\s*([-•·▪●]|\*\s)")
+
+
+def _heading(line: str) -> str | None:
+    """A short line on its own that isn't a bullet point, e.g. "Benefits" or "**What you'll do:**"."""
+    if _BULLET.match(line):
+        return None
+    h = line.strip().strip("*#:-–— ").strip().replace("’", "'")
+    if 2 <= len(h) <= 60 and not h.endswith((".", ",", ";")):
+        return h
+    return None
+
+
+def trim_boilerplate(text: str) -> str:
+    """Drop perks, pay, company-pitch and legal sections. Falls back to the original if
+    too little would be left (the headings weren't what we expected)."""
+    out, skipping = [], False
+    for line in text.split("\n"):
+        h = _heading(line)
+        if h:  # a new section starts: skip it only if it's boilerplate
+            skipping = bool(_SKIP_HEADING.match(h))
+            if skipping:
+                continue
+        if skipping and not _KEEP_LINE.search(line):
+            continue
+        if _LEGAL_LINE.search(line) and not _KEEP_LINE.search(line):
+            continue
+        out.append(line)
+    trimmed = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+    return trimmed if len(trimmed) >= min(600, len(text) * 0.3) else text

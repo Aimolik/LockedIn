@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#000000">
   <title>LockedIn</title>
   <style>html { background: #0f1115; color-scheme: dark; }</style>
-  <link rel="stylesheet" href="/styles.css?v=src3">
+  <link rel="stylesheet" href="/styles.css?v=src4">
 </head>
 <body>
   <header class="topbar">
@@ -112,7 +112,8 @@
             <div class="progress hidden" id="pull-progress"><div id="pull-bar"></div></div>
             <p class="muted small" id="ollama-help"></p>
           </div>
-          <label>The AI reads the top <input type="number" name="ai_candidates_multiplier" min="1" max="10"> × batch size postings</label>
+          <label>The AI reads at most <input type="number" name="ai_max_reads" min="1" max="1000"> new postings per batch</label>
+          <p class="muted small">It reads the best matches first and stops once the batch is full.</p>
           <p class="muted small" id="ai-help"></p>
         </fieldset>
         <fieldset>
@@ -161,6 +162,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=src3"></script>
+  <script src="/app.js?v=src4"></script>
 </body>
 </html>

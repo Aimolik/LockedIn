@@ -167,8 +167,8 @@ def _clean_settings(values: dict) -> dict:
         values["max_age_days"] = max(1, min(60, int(values["max_age_days"])))
     if "min_score" in values:
         values["min_score"] = max(0, min(100, int(values["min_score"])))
-    if "ai_candidates_multiplier" in values:
-        values["ai_candidates_multiplier"] = max(1, min(10, int(values["ai_candidates_multiplier"])))
+    if "ai_max_reads" in values:
+        values["ai_max_reads"] = max(1, min(1000, int(values["ai_max_reads"] or 1)))
     if "run_time" in values and not re.fullmatch(r"\d{2}:\d{2}", str(values["run_time"])):
         raise HTTPException(400, "run_time must look like 07:00")
     if "ai_provider" in values and values["ai_provider"] not in ai.PROVIDER_LABELS:
