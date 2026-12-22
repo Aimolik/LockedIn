@@ -37,9 +37,7 @@ DEFAULT_SETTINGS = {
     "has_clearance": False,        # don't penalise postings that need a security clearance
     "sources": {
         "remotive": True,
-        "himalayas": True,
         "jobicy": True,
-        "remoteok": True,
         "arbeitnow": False,
         "greenhouse": True,
         "lever": True,
@@ -171,7 +169,7 @@ def get_settings() -> dict:
     merged = json.loads(json.dumps(DEFAULT_SETTINGS))
     for k, v in stored.items():
         if k == "sources" and isinstance(v, dict):
-            merged["sources"].update(v)
+            merged["sources"].update({s: on for s, on in v.items() if s in merged["sources"]})
         elif k in merged:
             merged[k] = v
     return merged

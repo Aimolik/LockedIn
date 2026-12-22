@@ -23,7 +23,7 @@ Without either, postings are still scored on skills, titles and requirements.
 
 ## Job sources
 
-Remotive, Jobicy, Remote OK, Himalayas, and about 165 company boards (Greenhouse, Lever, Ashby, SmartRecruiters, Workable). Add more boards in Settings, or edit `lockedin/companies.py`.
+Remotive, Jobicy, and about 165 company boards (Greenhouse, Lever, Ashby, SmartRecruiters, Workable). Add more boards in Settings, or edit `lockedin/companies.py`.
 
 For more postings, get free [Adzuna keys](https://developer.adzuna.com/signup) and add them in Settings.
 

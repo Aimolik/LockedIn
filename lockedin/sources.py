@@ -28,9 +28,7 @@ TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 
 SOURCE_INFO = {
     "remotive": {"name": "Remotive", "home": "https://remotive.com", "kind": "search"},
-    "himalayas": {"name": "Himalayas", "home": "https://himalayas.app", "kind": "search"},
     "jobicy": {"name": "Jobicy", "home": "https://jobicy.com", "kind": "search"},
-    "remoteok": {"name": "Remote OK", "home": "https://remoteok.com", "kind": "feed"},
     "arbeitnow": {"name": "Arbeitnow", "home": "https://www.arbeitnow.com", "kind": "feed"},
     "greenhouse": {"name": "Greenhouse", "home": "https://www.greenhouse.com", "kind": "boards"},
     "lever": {"name": "Lever", "home": "https://www.lever.co", "kind": "boards"},
@@ -117,28 +115,6 @@ def remotive(client, queries, **_):
     return _each(queries, one, workers=3)
 
 
-def himalayas(client, queries, **_):
-    def one(q):
-        out = []
-        for page in (1, 2):
-            data = _get(client, f"https://himalayas.app/jobs/api/search?q={quote_plus(q)}&page={page}")
-            jobs = data.get("jobs", [])
-            for j in jobs:
-                link = j.get("applicationLink") or j.get("guid")
-                if not link:
-                    continue
-                locs = j.get("locationRestrictions") or []
-                out.append(_job(source="himalayas", external_id=j.get("guid") or link, title=j.get("title"),
-                                company=j.get("companyName"),
-                                location=("Remote - " + ", ".join(locs)) if locs else "Remote (anywhere)",
-                                remote=True, url=link, description=clean_html(j.get("description") or j.get("excerpt")),
-                                posted_at=_iso(j.get("pubDate"))))
-            if len(jobs) < 20:
-                break
-        return out
-    return _each(queries, one, workers=3)
-
-
 def jobicy(client, queries, **_):
     def one(q):
         out = []
@@ -153,19 +129,6 @@ def jobicy(client, queries, **_):
 
 
 # --------------------------------------------------------------------------- whole-feed sources
-
-def remoteok(client, queries=None, **_):
-    data = _get(client, "https://remoteok.com/api")
-    out = []
-    for j in data:
-        if not isinstance(j, dict) or "id" not in j or not j.get("position"):
-            continue
-        out.append(_job(source="remoteok", external_id=j["id"], title=j.get("position"), company=j.get("company"),
-                        location=("Remote - " + j["location"]) if j.get("location") else "Remote",
-                        remote=True, url=j.get("url"), apply_url=j.get("apply_url") or j.get("url"),
-                        description=clean_html(j.get("description")), posted_at=_iso(j.get("date") or j.get("epoch"))))
-    return out
-
 
 def arbeitnow(client, queries=None, **_):
     out = []
@@ -425,7 +388,7 @@ def adzuna(client, queries=None, settings=None, **_):
 
 
 FETCHERS = {
-    "remotive": remotive, "himalayas": himalayas, "jobicy": jobicy, "remoteok": remoteok,
+    "remotive": remotive, "jobicy": jobicy,
     "arbeitnow": arbeitnow, "greenhouse": greenhouse, "lever": lever, "ashby": ashby,
     "smartrecruiters": smartrecruiters, "workable": workable, "adzuna": adzuna,
 }
