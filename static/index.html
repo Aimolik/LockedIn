@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#000000">
   <title>LockedIn</title>
   <style>html { background: #0f1115; color-scheme: dark; }</style>
-  <link rel="stylesheet" href="/styles.css?v=src2">
+  <link rel="stylesheet" href="/styles.css?v=src3">
 </head>
 <body>
   <header class="topbar">
@@ -90,7 +90,9 @@
           <label>Postings per batch <input type="number" name="daily_limit" min="1" max="500"></label>
           <p class="muted small">The automatic daily run delivers one batch. <b>Find jobs now</b> adds another batch each time you press it.</p>
           <label>Only postings from the last <input type="number" name="max_age_days" min="1" max="60"> days</label>
+          <label>Only the newest <input type="number" name="max_postings" min="0" max="100000" placeholder="all"> postings</label>
           <label>Minimum match score <input type="number" name="min_score" min="0" max="100"> %</label>
+          <p class="preview" id="batch-preview" aria-live="polite"></p>
           <label class="check"><input type="checkbox" name="auto_run"> Run automatically every day at <input type="time" name="run_time"></label>
         </fieldset>
         <fieldset>
@@ -159,6 +161,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/app.js?v=src2"></script>
+  <script src="/app.js?v=src3"></script>
 </body>
 </html>

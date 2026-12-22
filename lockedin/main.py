@@ -148,6 +148,19 @@ SERVER_ONLY_SETTINGS = {"admin", "plan"}
 def put_settings(values: dict):
     for k in SERVER_ONLY_SETTINGS & values.keys():
         raise HTTPException(403, f"'{k}' can't be changed from the app.")
+    return db.save_settings(_clean_settings(values))
+
+
+@app.post("/api/preview")
+def preview(values: dict):
+    """How many postings a batch would go through with these (unsaved) settings."""
+    values = {k: v for k, v in values.items() if k not in SERVER_ONLY_SETTINGS and k in db.DEFAULT_SETTINGS}
+    return pipeline.preview({**db.get_settings(), **_clean_settings(values)})
+
+
+def _clean_settings(values: dict) -> dict:
+    if "max_postings" in values:
+        values["max_postings"] = max(0, min(100000, int(values["max_postings"] or 0)))
     if "daily_limit" in values:
         values["daily_limit"] = max(1, min(500, int(values["daily_limit"])))
     if "max_age_days" in values:
@@ -172,7 +185,7 @@ def put_settings(values: dict):
     for flag in ("needs_sponsorship", "has_clearance", "remote_only", "auto_run", "company_list"):
         if flag in values:
             values[flag] = bool(values[flag])
-    return db.save_settings(values)
+    return values
 
 
 # --------------------------------------------------------------------------- AI provider (local models)

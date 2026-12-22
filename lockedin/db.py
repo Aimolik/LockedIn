@@ -22,6 +22,7 @@ DEFAULT_SETTINGS = {
     # "free" or "paid". Paid plans can use their own AI provider key (admins always can).
     "plan": "free",
     "max_age_days": 7,             # ignore postings older than this
+    "max_postings": 0,             # only the newest N postings that pass the filters (0 = all)
     "min_score": 40,               # never deliver anything scoring below this
     "locations": "",               # comma list; a posting must mention one (blank = anywhere)
     "remote_only": False,
@@ -189,6 +190,20 @@ def save_settings(values: dict) -> dict:
                 (k, json.dumps(v)),
             )
     return get_settings()
+
+
+# Facts the app records about itself (last fetch, AI speed). Stored beside the settings,
+# under keys starting with "_", which get_settings and save_settings never touch.
+def get_meta(key: str, default=None):
+    with connect() as c:
+        row = c.execute("SELECT value FROM settings WHERE key = ?", ("_" + key,)).fetchone()
+    return json.loads(row["value"]) if row else default
+
+
+def set_meta(key: str, value) -> None:
+    with connect() as c:
+        c.execute("INSERT INTO settings(key, value) VALUES(?, ?) "
+                  "ON CONFLICT(key) DO UPDATE SET value = excluded.value", ("_" + key, json.dumps(value)))
 
 
 def row_to_resume(r: sqlite3.Row) -> dict:

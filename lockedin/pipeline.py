@@ -98,25 +98,24 @@ def _run(today: str, force_ai: bool | None) -> dict:
     _set("fetching", f"{len(queries)} searches across {sum(settings['sources'].values())} sources")
     jobs, report = sources.fetch_all(settings, queries)
     fetched = len(jobs)
+    db.set_meta("last_fetch", {"days": int(settings["max_age_days"]), "at": datetime.now(timezone.utc).isoformat()})
 
     # 2. Store and filter ----------------------------------------------------
     _set("filtering", f"{len(jobs)} postings fetched")
     jobs = _store(jobs)
-    jobs = _filter(jobs, settings)
-    # Adzuna often lists a posting a company board also has. Keep the board's copy: it has the full text.
-    full = {j["dedupe_key"] for j in jobs if j["source"] != "adzuna"}
-    jobs = [j for j in jobs if j["source"] != "adzuna" or j["dedupe_key"] not in full]
+    jobs = _drop_adzuna_copies(_filter(jobs, settings))
     fresh = len(jobs)
+    jobs = _newest(jobs, int(settings["max_postings"]))
 
     # 3. Score every posting against every resume, free and fast:
     #    keywords + meaning-based titles/synonyms + hard requirements (years, degree, clearance...)
-    _set("scoring", f"{fresh} new postings to compare with {len(resumes)} resume(s)")
+    _set("scoring", f"{len(jobs)} new postings to compare with {len(resumes)} resume(s)")
     indexes = [matcher.ResumeIndex.build(r) for r in resumes]
     by_id = {r["id"]: r for r in resumes}
     facts = {r["id"]: requirements.parse_resume(r["text"]) for r in resumes}
     rvecs, title_vecs = {}, None
     if semantic.available() and jobs:
-        _set("scoring", f"Matching {fresh} job titles by meaning")
+        _set("scoring", f"Matching {len(jobs)} job titles by meaning")
         rvecs = {r["id"]: semantic.ResumeVectors(r) for r in resumes}
         title_vecs = semantic.title_vectors([j["title"] for j in jobs])
     hidden: Counter = Counter()
@@ -178,6 +177,8 @@ def _run(today: str, force_ai: bool | None) -> dict:
             )
 
     msg = f"Added {len(picks)} posting(s). {fetched} fetched, {fresh} new, recent and matching your filters."
+    if len(jobs) < fresh:
+        msg += f" Went through the newest {len(jobs)}."
     if hidden:
         msg += " Hidden: " + ", ".join(f"{n} {why}" for why, n in hidden.most_common()) + "."
     if len(picks) < remaining:
@@ -233,6 +234,48 @@ def _filter(jobs: list[dict], settings: dict) -> list[dict]:
     return out
 
 
+def _drop_adzuna_copies(jobs: list[dict]) -> list[dict]:
+    """Adzuna often lists a posting a company board also has. Keep the board's copy: it has the full text."""
+    full = {j["dedupe_key"] for j in jobs if j["source"] != "adzuna"}
+    return [j for j in jobs if j["source"] != "adzuna" or j["dedupe_key"] not in full]
+
+
+def _newest(jobs: list[dict], limit: int) -> list[dict]:
+    if limit <= 0 or len(jobs) <= limit:
+        return jobs
+    return sorted(jobs, key=lambda j: j["posted_at"] or "", reverse=True)[:limit]
+
+
+DEFAULT_AI_SECONDS = {"ollama": 30.0, "anthropic": 1.5}  # per posting, until a run measures it
+
+
+def preview(settings: dict) -> dict:
+    """What a batch with these settings would go through, counted from the postings already saved."""
+    with db.connect() as c:
+        rows = c.execute("SELECT id, source, dedupe_key, title, location, remote, posted_at FROM jobs "
+                         "WHERE posted_at IS NOT NULL").fetchall()
+    jobs = _drop_adzuna_copies(_filter([dict(r) for r in rows], settings))
+    pool = len({j["dedupe_key"] for j in jobs})
+    limit = int(settings["max_postings"])
+    considered = min(pool, limit) if limit > 0 else pool
+
+    last = db.get_meta("last_fetch") or {"days": int(db.get_settings()["max_age_days"]), "at": None}
+    batch = int(settings["daily_limit"])
+    st = ai.status(settings)
+    reads, minutes = 0, None
+    if st["provider"] != "off" and st["available"]:
+        reads = min(considered, batch * max(1, int(settings["ai_candidates_multiplier"])))
+        key = f"{st['provider']}:{st.get('model', '')}"
+        pace = (db.get_meta("ai_pace") or {}).get(key) or DEFAULT_AI_SECONDS.get(st["provider"], 5.0)
+        minutes = max(1, round(reads * pace / 60)) if reads else 0
+    return {
+        "pool": pool, "considered": considered, "batch": batch,
+        "at_least": int(settings["max_age_days"]) > int(last["days"]),
+        "fetched_days": last["days"], "fetched_at": last["at"],
+        "ai": st.get("short") if reads else None, "ai_reads": reads, "ai_minutes": minutes,
+    }
+
+
 def _ai_rescore(shortlist: list[dict], resumes: dict[int, dict], facts: dict[int, dict],
                 settings: dict, ai_status: dict) -> str | None:
     """Replace pre-scores with the AI's reading of the whole posting. If the runner-up
@@ -241,6 +284,7 @@ def _ai_rescore(shortlist: list[dict], resumes: dict[int, dict], facts: dict[int
     name = ai_status.get("short") or "AI"
     model_key = f"{ai_status['provider']}:{ai_status.get('model', '')}"
     done, errors, started = [0], [], time.time()
+    read_new = [0]  # postings the model actually had to read (not cached), for the speed estimate
 
     def cached(job_id, rid):
         with db.connect() as c:
@@ -252,10 +296,13 @@ def _ai_rescore(shortlist: list[dict], resumes: dict[int, dict], facts: dict[int
         # Also judge the runner-up resume when it's close (tighter for a slow local model).
         close = 3 if local else 8
         ids = [cand["resume_id"]] + [rid for sc, rid in cand["alts"][:1] if cand["score"] - sc <= close]
-        results = []
+        results, counted = [], False
         for rid in ids:
             res = cached(cand["job"]["id"], rid)
             if res is None:
+                if not counted:
+                    read_new[0] += 1
+                    counted = True
                 try:
                     res = ai.score_job(resumes[rid]["text"], cand["job"], facts[rid])
                 except Exception as e:
@@ -289,6 +336,10 @@ def _ai_rescore(shortlist: list[dict], resumes: dict[int, dict], facts: dict[int
     _set("ai", f"{name} is reading {len(shortlist)} postings")
     with ThreadPoolExecutor(max_workers=1 if local else 4) as pool:  # a local model is fastest one at a time
         list(pool.map(work, shortlist))
+    if read_new[0] >= 3 and not errors:
+        pace = db.get_meta("ai_pace") or {}
+        pace[model_key] = round((time.time() - started) / read_new[0], 1)
+        db.set_meta("ai_pace", pace)
     if errors:
         return f"{name} couldn't score {len(errors)} posting(s); those kept their pre-scores. First error: {errors[0][:160]}"
     return None

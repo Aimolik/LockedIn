@@ -395,8 +395,9 @@ async function loadSettings() {
   for (const el of form.elements) {
     if (!el.name || !(el.name in s)) continue;
     if (el.type === "checkbox") el.checked = !!s[el.name];
-    else el.value = s[el.name];
+    else el.value = el.name === "max_postings" && !s[el.name] ? "" : s[el.name];
   }
+  updatePreview();
   if (st.company_count) $("#company-count").textContent = st.company_count;
   $("#source-toggles").innerHTML = Object.entries(s.sources).map(([k, on]) =>
     `<label class="check"><input type="checkbox" data-source="${k}" ${on ? "checked" : ""}> ${esc(st.sources[k]?.name || k)}</label>`).join("");
@@ -580,19 +581,51 @@ $("#adzuna-form").addEventListener("submit", async (e) => {
   } finally { btn.disabled = false; btn.textContent = label; }
 });
 
-$("#settings-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const form = e.target;
+function settingsBody() {
   const body = { sources: {} };
-  for (const el of form.elements) {
+  for (const el of $("#settings-form").elements) {
     if (el.dataset.source) body.sources[el.dataset.source] = el.checked;
     else if (el.name) body[el.name] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
   }
+  return body;
+}
+
+$("#settings-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
   try {
-    await api("/api/settings", { method: "PUT", body: JSON.stringify(body) });
+    await api("/api/settings", { method: "PUT", body: JSON.stringify(settingsBody()) });
     $("#settings-saved").textContent = "Saved ✓";
     setTimeout(() => ($("#settings-saved").textContent = ""), 2000);
   } catch (err) { toast(err.message); }
+});
+
+// Live count of what the next batch would go through, before you save.
+const fmt = (n) => n.toLocaleString();
+const fmtMinutes = (m) => (m < 60 ? `~${m} min` : `~${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`);
+let previewTimer = null, previewSeq = 0;
+
+function updatePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(async () => {
+    const seq = ++previewSeq;
+    try {
+      const p = await api("/api/preview", { method: "POST", body: JSON.stringify(settingsBody()) });
+      if (seq !== previewSeq) return; // a newer edit already asked
+      const plus = p.at_least ? "+" : "";
+      const goes = p.considered < p.pool
+        ? `the newest <b>${fmt(p.considered)}</b> of ${fmt(p.pool)}${plus}`
+        : `<b>${fmt(p.pool)}${plus}</b>`;
+      let html = `Next batch goes through ${goes} postings`;
+      if (p.ai_reads) html += ` → ${esc(p.ai)} reads the top <b>${fmt(p.ai_reads)}</b> (${fmtMinutes(p.ai_minutes)})`;
+      html += ` → you get the best <b>${fmt(Math.min(p.batch, p.considered))}</b>.`;
+      if (p.at_least) html += `<br><span class="muted">Your last fetch only looked back ${p.fetched_days} days; the next one will find more.</span>`;
+      $("#batch-preview").innerHTML = html;
+    } catch { $("#batch-preview").textContent = ""; }
+  }, 300);
+}
+
+$("#settings-form").addEventListener("input", (e) => {
+  if (!e.target.closest("#adzuna-card")) updatePreview();
 });
 
 // ------------------------------------------------------------------ boot
