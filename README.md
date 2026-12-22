@@ -1,4 +1,4 @@
-**Author's Note:** I made this to help me find the best jobs based on the ton of resumes I create and rewrite for job postings. With this, I can you can quickly find the jobs where you fit best.
+**Author's Note:** I made this to help me find the best job postings based on the ton of resumes I create and often rewrite. With this, you can quickly find the jobs where you fit best.
 
 # LockedIn
 
