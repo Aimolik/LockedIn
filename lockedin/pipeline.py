@@ -298,15 +298,14 @@ def preview(settings: dict) -> dict:
 def _ai_fill(ranked: list[dict], want: int, resumes: dict[int, dict], facts: dict[int, dict],
              settings: dict, ai_status: dict, hidden: Counter) -> tuple[list[dict], str | None, dict]:
     """The AI reads postings best-first (by pre-score) and keeps those scoring at least the minimum,
-    until `want` have passed or it has read `ai_max_reads` new postings. Reads for the same resume
-    run back to back, so a local model can reuse the resume part of the prompt it already processed.
-    Results are cached per posting, resume and model, and cached reads are free."""
+    until `want` have passed or it has read `ai_max_reads` new postings. Each posting is read once,
+    against its best pre-scored resume. Results are cached per posting, resume and model, and cached
+    reads are free."""
     local = ai_status["provider"] == "ollama"
     name = ai_status.get("short") or "AI"
     model_key = _model_key(ai_status)
     min_score = int(settings["min_score"])
     cap = max(1, int(settings["ai_max_reads"]))
-    close = 3 if local else 8  # also judge the runner-up resume when it's this close
     passed: list[dict] = []
     errors: list[str] = []
     new_reads, i, started = 0, 0, time.time()
@@ -347,9 +346,7 @@ def _ai_fill(ranked: list[dict], want: int, resumes: dict[int, dict], facts: dic
             size = max(1, min(max(want - len(passed), 4), cap - new_reads))
             chunk = ranked[i:i + size]
             i += len(chunk)
-            tasks = [(c, rid) for c in chunk
-                     for rid in [c["resume_id"]] + [r for sc, r in c["alts"][:1] if c["score"] - sc <= close]]
-            tasks.sort(key=lambda t: t[1])  # same resume back to back
+            tasks = sorted(((c, c["resume_id"]) for c in chunk), key=lambda t: t[1])  # same resume back to back
             results: dict[int, list] = {}
             fresh: set[int] = set()
             for cand, rid, res, was_new in pool.map(read, tasks):
